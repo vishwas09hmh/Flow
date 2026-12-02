@@ -26,6 +26,7 @@ internal object SettingsIndex {
             LibrarySectionsIndex.all +
             TopicsIndex.all +
             IntegrationsIndex.all +
+            YouTubeAccountIndex.all +
             ScrobblingIndex.all +
             ProfilesIndex.all +
             BackupIndex.all +

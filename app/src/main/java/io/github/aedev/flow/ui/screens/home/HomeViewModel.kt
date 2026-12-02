@@ -6,6 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import io.github.aedev.flow.data.account.YouTubeAccountStore
+import io.github.aedev.flow.data.account.YouTubeAccountSyncManager
 import io.github.aedev.flow.data.engagement.FeedInvalidationBus
 import io.github.aedev.flow.data.feed.FeedPrefetchQueue
 import io.github.aedev.flow.data.local.HomeFeedCacheRepository
@@ -62,6 +64,8 @@ class HomeViewModel
         private val snapshotRecorder: HomeSnapshotRecorder,
         private val neighbourChannels: NeighbourChannelsRepository,
         private val memoryGauges: MemoryGauges,
+        private val accountStore: YouTubeAccountStore,
+        private val accountSyncManager: YouTubeAccountSyncManager,
         deviceTier: DeviceTier,
         savedStateHandle: SavedStateHandle,
         @ApplicationContext private val appContext: Context,
@@ -141,6 +145,8 @@ class HomeViewModel
                 wave2 = wave2Discovery,
                 lateMerges = lateMerges,
                 firstRound = firstRound,
+                accountStore = accountStore,
+                accountSyncManager = accountSyncManager,
                 onRefreshFailed = { refreshFailureEvents.trySend(Unit) },
             )
 
@@ -161,6 +167,8 @@ class HomeViewModel
                             enricher = enricher,
                             playerPreferences = playerPreferences,
                             persistentHomeFeedCache = persistentHomeFeedCache,
+                            accountStore = accountStore,
+                            accountSyncManager = accountSyncManager,
                         ),
                     wave2 = wave2Discovery,
                 )
@@ -315,6 +323,20 @@ class HomeViewModel
                     .distinctUntilChanged()
                     .drop(1)
                     .collect { reloadFeed() }
+            }
+
+            viewModelScope.launch {
+                accountStore.persistedSession
+                    .map { it.isSignedIn to it.feedMode }
+                    .distinctUntilChanged()
+                    .drop(1)
+                    .collect { reloadFeed() }
+            }
+
+            viewModelScope.launch {
+                accountSyncManager.syncCompleted.collect { report ->
+                    if (report.subscriptionsAdded > 0) reloadFeed()
+                }
             }
 
             viewModelScope.launch {

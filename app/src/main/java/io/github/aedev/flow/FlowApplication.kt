@@ -10,6 +10,7 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import dagger.hilt.android.HiltAndroidApp
 import io.github.aedev.flow.applock.AppLock
+import io.github.aedev.flow.data.account.YouTubeAccountManager
 import io.github.aedev.flow.data.contentfilter.aislist.AiListRepository
 import io.github.aedev.flow.data.local.PlayerPreferences
 import io.github.aedev.flow.data.local.SubscriptionRepository
@@ -90,6 +91,9 @@ class FlowApplication :
 
     @Inject
     lateinit var visitorIdentityStore: VisitorIdentityStore
+
+    @Inject
+    lateinit var youtubeAccountManager: YouTubeAccountManager
 
     @Inject
     internal lateinit var homeFeedLanguageReset: HomeFeedLanguageReset
@@ -236,6 +240,7 @@ class FlowApplication :
 
         YouTube.onVisitorDataChanged = visitorIdentityStore::save
         WebPoTokenSession.bindIdentityStore(visitorIdentityStore)
+        youtubeAccountManager.initializeOnStartup()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 visitorIdentityStore.restore()?.let { restored ->

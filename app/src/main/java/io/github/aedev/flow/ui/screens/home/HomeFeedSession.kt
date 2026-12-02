@@ -28,7 +28,9 @@ internal class HomeFeedSession(
     val watchedShortIds = MutableStateFlow<Set<String>>(emptySet())
 
     val relatedPickIds = ConcurrentHashMap.newKeySet<String>()
+    val accountHomePickIds = ConcurrentHashMap.newKeySet<String>()
 
+    var accountHomeContinuation: String? = null
     var subsBacklog: List<Video> = emptyList()
 
     var currentQueryIndex = 0

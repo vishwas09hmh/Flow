@@ -85,6 +85,10 @@
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
         </intent>
+        <!-- MicroG-RE / GmsCore providers for optional YouTube account OAuth linking. -->
+        <package android:name="app.revanced.android.gms" />
+        <package android:name="org.microg.gms" />
+        <package android:name="com.mgoogle.android.gms" />
     </queries>
 
     <application
@@ -128,6 +132,12 @@
         <meta-data
             android:name="com.google.android.gms.car.application"
             android:resource="@xml/automotive_app_desc" />
+
+        <activity
+            android:name=".ui.screens.account.YouTubeLoginActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
+            android:exported="false"
+            android:theme="@style/Theme.Flow" />
 
         <activity
             android:name=".TvActivity"

@@ -26,6 +26,7 @@ private const val BEST_DISCOVERY_LIMIT = 15
 private const val BEST_MEMORY_LIMIT = 6
 private const val BEST_NEIGHBOUR_LIMIT = 4
 private const val BEST_RELATED_LIMIT = 12
+private const val BEST_ACCOUNT_HOME_LIMIT = 15
 
 internal fun List<Video>.enrichAvatars(subAvatarMap: Map<String, String>): List<Video> =
     if (subAvatarMap.isEmpty()) {
@@ -63,11 +64,13 @@ internal data class HomeFeedLanes(
     val subsPoolSize: Int,
     val discoveryPoolSize: Int,
     val memoryPoolSize: Int,
+    val bestAccountHome: List<Video> = emptyList(),
 ) {
     val freshCandidates: Sequence<Video>
         get() =
             pinnedFresh.asSequence() + overflowFresh.asSequence() + bestSubs.asSequence() + shownFresh.asSequence() +
-                bestRelated.asSequence() + bestDiscovery.asSequence() + bestMemory.asSequence() + bestNeighbours.asSequence()
+                bestAccountHome.asSequence() + bestRelated.asSequence() + bestDiscovery.asSequence() +
+                bestMemory.asSequence() + bestNeighbours.asSequence()
 }
 
 /**
@@ -97,6 +100,7 @@ internal suspend fun buildHomeFeedLanes(
     share: suspend (List<Video>) -> List<Video> = { it },
     rawNeighbours: List<Video> = emptyList(),
     searchOf: (videoId: String) -> String? = { null },
+    rawAccountHome: List<Video> = emptyList(),
 ): HomeFeedLanes {
     // The fresh-subs lane and the subs backlog bypass rank(), so hidden videos, channels and
     // topics are dropped here or they would resurface through them.
@@ -125,6 +129,14 @@ internal suspend fun buildHomeFeedLanes(
             .filterWatched(watched)
             .filterRecentHomeSuggestion(now)
             .filterNot(exclusions::hidesFromRecommendations)
+    val accountHomePool =
+        rawAccountHome
+            .distinctBy { it.id }
+            .filterValid()
+            .filterWatched(watched)
+            .filterRecentHomeSuggestion(now)
+            .filterNot(exclusions::hidesFromRecommendations)
+            .enrichAvatars(subAvatarMap)
 
     val subsByRecency = subsPool.sortedByDescending { it.timestamp }
 
@@ -206,6 +218,12 @@ internal suspend fun buildHomeFeedLanes(
         subsPoolSize = subsPool.size,
         discoveryPoolSize = discoveryPool.size,
         memoryPoolSize = memoryPool.size,
+        bestAccountHome =
+            if (accountHomePool.isEmpty()) {
+                emptyList()
+            } else {
+                share(demoteByFit(rankRelevant(accountHomePool), taste)).take(BEST_ACCOUNT_HOME_LIMIT)
+            },
     )
 }
 
@@ -248,7 +266,14 @@ internal fun assembleHomeFeed(
     }
 
     val remaining = (targetSize - finalMix.size).coerceAtLeast(0)
-    val quotas = homeFeedQuotas(remaining, subCount, totalInteractions, hasNeighbours = lanes.bestNeighbours.isNotEmpty())
+    val quotas =
+        homeFeedQuotas(
+            remaining = remaining,
+            subCount = subCount,
+            totalInteractions = totalInteractions,
+            hasNeighbours = lanes.bestNeighbours.isNotEmpty(),
+            hasAccountHome = lanes.bestAccountHome.isNotEmpty(),
+        )
     val sourceMix =
         blendFeedSources(
             lanes =
@@ -256,6 +281,7 @@ internal fun assembleHomeFeed(
                     FeedSource.SUBS to
                         lanes.overflowFresh + lanes.bestSubs.take(SHOWN_FRESH_AFTER_SUBS) + lanes.shownFresh +
                         lanes.bestSubs.drop(SHOWN_FRESH_AFTER_SUBS),
+                    FeedSource.ACCOUNT_HOME to lanes.bestAccountHome,
                     FeedSource.RELATED to lanes.bestRelated,
                     FeedSource.DISCOVERY to lanes.bestDiscovery,
                     FeedSource.CHANNEL_MEMORY to lanes.bestMemory,

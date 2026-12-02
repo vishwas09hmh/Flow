@@ -22,6 +22,7 @@ import io.github.aedev.flow.ui.screens.settings.downloads.ChannelAutoDownloadScr
 import io.github.aedev.flow.ui.screens.settings.downloads.DownloadSettingsScreen
 import io.github.aedev.flow.ui.screens.settings.history.HistorySettingsScreen
 import io.github.aedev.flow.ui.screens.settings.integrations.IntegrationsScreen
+import io.github.aedev.flow.ui.screens.settings.integrations.YouTubeAccountSettingsScreen
 import io.github.aedev.flow.ui.screens.settings.localmedia.LocalMediaSettingsScreen
 import io.github.aedev.flow.ui.screens.settings.network.NetworkSettingsScreen
 import io.github.aedev.flow.ui.screens.settings.notifications.NotificationSettingsScreen
@@ -151,6 +152,10 @@ internal fun SettingsDetail(
 
         SettingsDestination.INTEGRATIONS -> {
             IntegrationsScreen(onBack = onBack, highlight = target.highlight, onNavigate = onNavigate)
+        }
+
+        SettingsDestination.YOUTUBE_ACCOUNT -> {
+            YouTubeAccountSettingsScreen(onBack = onBack, highlight = target.highlight, onNavigate = onNavigate)
         }
 
         SettingsDestination.SCROBBLING -> {

@@ -57,6 +57,7 @@ import io.github.aedev.flow.ui.components.musicplayer.sheet.rememberMusicPlayerS
 import io.github.aedev.flow.ui.components.profiles.ProfileSwitchViewModel
 import io.github.aedev.flow.ui.components.profiles.ProfileTopBarAction
 import io.github.aedev.flow.ui.components.profiles.SwitchRefusals
+import io.github.aedev.flow.ui.components.profiles.YouTubeAccountAlerts
 import io.github.aedev.flow.ui.components.settings.SettingsDestination
 import io.github.aedev.flow.ui.components.settings.SettingsTarget
 import io.github.aedev.flow.ui.components.shared.FlowLoadingIndicator
@@ -494,6 +495,7 @@ fun FlowApp(
                                     if (needsOnboarding == false) SubscriptionBellAlerts(snackbarHostState)
                                     LinkedSyncAlerts(snackbarHostState)
                                     SwitchRefusals(profileSwitchViewModel)
+                                    YouTubeAccountAlerts(profileSwitchViewModel)
                                     PlayOnHost(onManageDevices = { mediaNavigator.openSettings(SettingsTarget(SettingsDestination.SYNC)) })
                                     FlowSharedTransitions(enabled = !lowRamDevice) {
                                         NavHost(

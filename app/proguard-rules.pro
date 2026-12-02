@@ -32,6 +32,10 @@
 -keep class io.github.aedev.flow.data.model.** { *; }
 -keep class io.github.aedev.flow.data.local.** { *; }
 -keep class io.github.aedev.flow.data.lyrics.** { *; }
+-keep class io.github.aedev.flow.data.account.** { *; }
+-keepclasseswithmembers class io.github.aedev.flow.data.account.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
 
 ## Gson-persisted models that live OUTSIDE the packages above (issue #996): without an
 ## explicit keep, R8 may strip the generic Signature of MusicTrack.artists, and cached

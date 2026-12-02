@@ -103,6 +103,7 @@ class InnerTube {
         }
 
     var useLoginForBrowse: Boolean = false
+    var oauthTokenProvider: (() -> String?)? = null
 
     internal var webClients = WebClients(fetchServiceWorker = ::getServiceWorker)
 
@@ -233,12 +234,22 @@ class InnerTube {
             append("Referer", referer)
             visitorData?.let { append("X-Goog-Visitor-Id", it) }
             if (setLogin && client.loginSupported) {
-                cookie?.let { cookie ->
-                    append("cookie", cookie)
-                    if ("SAPISID" !in cookieMap) return@let
-                    val currentTime = System.currentTimeMillis() / 1000
-                    val sapisidHash = sha1("$currentTime ${cookieMap["SAPISID"]} $origin")
-                    append("Authorization", "SAPISIDHASH ${currentTime}_$sapisidHash")
+                val activeCookie = cookie
+                if (!activeCookie.isNullOrBlank()) {
+                    append("cookie", activeCookie)
+                    val sapisid =
+                        cookieMap["SAPISID"]
+                            ?: cookieMap["__Secure-3PAPISID"]
+                            ?: cookieMap["__Secure-1PAPISID"]
+                    if (sapisid != null) {
+                        val currentTime = System.currentTimeMillis() / 1000
+                        val sapisidHash = sha1("$currentTime $sapisid $origin")
+                        append("Authorization", "SAPISIDHASH ${currentTime}_$sapisidHash")
+                    }
+                } else {
+                    oauthTokenProvider?.invoke()?.takeIf { it.isNotBlank() }?.let { token ->
+                        append("Authorization", "Bearer $token")
+                    }
                 }
             }
         }
@@ -625,9 +636,11 @@ class InnerTube {
         continuation: String? = null,
         setLogin: Boolean = false,
         formData: BrowseBody.FormData? = null,
+        apiUrl: String? = null,
     ) = withRetry {
-        httpClient.post("browse") {
-            ytClient(client, setLogin = setLogin || useLoginForBrowse)
+        val targetUrl = if (apiUrl != null) "${apiUrl}browse" else "browse"
+        httpClient.post(targetUrl) {
+            ytClient(client, setLogin = setLogin || useLoginForBrowse, apiUrl = apiUrl)
             setBody(
                 BrowseBody(
                     context =
@@ -929,17 +942,20 @@ class InnerTube {
                 userAgent(userAgent)
             }.bodyAsText()
 
-    suspend fun accountMenu(client: YouTubeClient) =
-        httpClient.post("account/account_menu") {
-            ytClient(client, setLogin = true)
-            setBody(AccountMenuBody(client.toContext(locale, visitorData, dataSyncId)))
-        }
+    suspend fun accountMenu(
+        client: YouTubeClient,
+        apiUrl: String? = null,
+    ) = httpClient.post(if (apiUrl != null) "${apiUrl}account/account_menu" else "account/account_menu") {
+        ytClient(client, setLogin = true, apiUrl = apiUrl)
+        setBody(AccountMenuBody(client.toContext(locale, visitorData, dataSyncId)))
+    }
 
     suspend fun likeVideo(
         client: YouTubeClient,
         videoId: String,
-    ) = httpClient.post("like/like") {
-        ytClient(client, setLogin = true)
+        apiUrl: String? = null,
+    ) = httpClient.post(if (apiUrl != null) "${apiUrl}like/like" else "like/like") {
+        ytClient(client, setLogin = true, apiUrl = apiUrl)
         setBody(
             LikeBody(
                 context = client.toContext(locale, visitorData, dataSyncId),
@@ -951,8 +967,9 @@ class InnerTube {
     suspend fun unlikeVideo(
         client: YouTubeClient,
         videoId: String,
-    ) = httpClient.post("like/removelike") {
-        ytClient(client, setLogin = true)
+        apiUrl: String? = null,
+    ) = httpClient.post(if (apiUrl != null) "${apiUrl}like/removelike" else "like/removelike") {
+        ytClient(client, setLogin = true, apiUrl = apiUrl)
         setBody(
             LikeBody(
                 context = client.toContext(locale, visitorData, dataSyncId),
@@ -964,8 +981,9 @@ class InnerTube {
     suspend fun subscribeChannel(
         client: YouTubeClient,
         channelId: String,
-    ) = httpClient.post("subscription/subscribe") {
-        ytClient(client, setLogin = true)
+        apiUrl: String? = null,
+    ) = httpClient.post(if (apiUrl != null) "${apiUrl}subscription/subscribe" else "subscription/subscribe") {
+        ytClient(client, setLogin = true, apiUrl = apiUrl)
         setBody(
             SubscribeBody(
                 context = client.toContext(locale, visitorData, dataSyncId),
@@ -977,8 +995,9 @@ class InnerTube {
     suspend fun unsubscribeChannel(
         client: YouTubeClient,
         channelId: String,
-    ) = httpClient.post("subscription/unsubscribe") {
-        ytClient(client, setLogin = true)
+        apiUrl: String? = null,
+    ) = httpClient.post(if (apiUrl != null) "${apiUrl}subscription/unsubscribe" else "subscription/unsubscribe") {
+        ytClient(client, setLogin = true, apiUrl = apiUrl)
         setBody(
             SubscribeBody(
                 context = client.toContext(locale, visitorData, dataSyncId),

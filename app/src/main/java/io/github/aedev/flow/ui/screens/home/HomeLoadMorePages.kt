@@ -1,6 +1,9 @@
 package io.github.aedev.flow.ui.screens.home
 
 import android.util.Log
+import io.github.aedev.flow.data.account.HomeFeedSourceMode
+import io.github.aedev.flow.data.account.YouTubeAccountStore
+import io.github.aedev.flow.data.account.YouTubeAccountSyncManager
 import io.github.aedev.flow.data.feed.FeedPrefetchQueue
 import io.github.aedev.flow.data.local.HomeFeedCacheRepository
 import io.github.aedev.flow.data.local.PlayerPreferences
@@ -34,6 +37,8 @@ internal class HomeLoadMorePages(
     private val enricher: HomeChannelEnricher,
     private val playerPreferences: PlayerPreferences,
     private val persistentHomeFeedCache: HomeFeedCacheRepository,
+    private val accountStore: YouTubeAccountStore,
+    private val accountSyncManager: YouTubeAccountSyncManager,
 ) {
     private companion object {
         // Next pages of earlier searches a short load-more page may fetch.
@@ -81,6 +86,7 @@ internal class HomeLoadMorePages(
                         when (it) {
                             in session.relatedPickIds -> FeedSource.RELATED
                             in reserveSearchIds -> FeedSource.DISCOVERY
+                            in session.accountHomePickIds -> FeedSource.ACCOUNT_HOME
                             else -> null
                         }
                     },
@@ -89,10 +95,17 @@ internal class HomeLoadMorePages(
                     userSubs,
                 ) + held?.origins.orEmpty()
 
-            suspend fun finish(): PrefetchAttempt =
-                when (val outcome = loadMoreOutcome(page.size, lastAttempt, requestFailed.get())) {
+            val accountSession = accountSyncManager.ensureSessionInitialized()
+            val isYouTubeOnlyFeed =
+                accountSession.isSignedIn && accountSession.feedMode == HomeFeedSourceMode.YOUTUBE_FEED
+
+            suspend fun finish(): PrefetchAttempt {
+                // Flush held cards immediately when YouTube-only mode has no continuation left.
+                val effectiveLastAttempt = lastAttempt || (isYouTubeOnlyFeed && session.accountHomeContinuation == null)
+                return when (val outcome = loadMoreOutcome(page.size, effectiveLastAttempt, requestFailed.get())) {
                     LoadMoreOutcome.APPENDED -> {
-                        val appended = appendLoadMorePage(page, generation, origins())
+                        val hasMore = !isYouTubeOnlyFeed || session.accountHomeContinuation != null
+                        val appended = appendLoadMorePage(page, generation, origins(), hasMorePages = hasMore)
                         appended?.let { persistentHomeFeedCache.saveLastFeed(it) }
                         PrefetchAttempt(if (appended != null) LoadMoreOutcome.APPENDED else LoadMoreOutcome.EXHAUSTED)
                     }
@@ -105,6 +118,59 @@ internal class HomeLoadMorePages(
                         PrefetchAttempt(outcome)
                     }
                 }
+            }
+
+            suspend fun appendAccountHomePage(isHybrid: Boolean): Boolean {
+                val continuation = session.accountHomeContinuation ?: return true
+                val accountResult =
+                    withTimeoutOrNull(HOME_SEARCH_TIMEOUT_MS) {
+                        accountSyncManager.fetchAccountHomePage(continuation)
+                    }
+                // Timeout keeps the continuation intact so retry or the next scroll can resume.
+                if (accountResult == null) return false
+                val accountPage = accountResult.getOrNull()
+                if (accountPage == null) {
+                    if (isHybrid) {
+                        // In hybrid mode, drop failing account continuations so discovery keeps flowing.
+                        session.accountHomeContinuation = null
+                    }
+                    return false
+                }
+                session.accountHomeContinuation = accountPage.continuation
+                val exclusions = session.feedExclusions()
+                val filtered =
+                    accountPage.videos
+                        .filterValid()
+                        .filterWatched(session.watchedVideoIds.value)
+                        .filterNot(exclusions::hidesFromRecommendations)
+                val ordered =
+                    if (isHybrid) {
+                        FlowNeuroEngine.shareByInterest(
+                            demoteByFit(
+                                FlowNeuroEngine.rank(filtered, userSubs, NeuroScoring.LANE_RELEVANCE_FLOOR, session.snapshotTrace),
+                                taste,
+                            ),
+                        )
+                    } else {
+                        filtered
+                    }
+                ordered.mapTo(session.accountHomePickIds) { it.id }
+                addUniquePageVideos(
+                    candidates = ordered,
+                    targetList = page,
+                    channelCounts = channelCounts,
+                    usedVideoIds = pageIds,
+                    targetSize = HOME_LOAD_MORE_PAGE_SIZE,
+                )
+                return true
+            }
+
+            if (isYouTubeOnlyFeed) {
+                if (!appendAccountHomePage(isHybrid = false)) {
+                    requestFailed.set(true)
+                }
+                return finish()
+            }
 
             sources.fillPageFromChannelMemory(page, channelCounts, pageIds, userSubs, now)
 
@@ -119,6 +185,13 @@ internal class HomeLoadMorePages(
             if (page.size >= HOME_LOAD_MORE_PAGE_SIZE) {
                 Log.d(HOME_LOG_TAG, "Load-more filled from reserve/graph: reserve=$reserveAdded graphSeeds=$graphSeedCount")
                 return finish()
+            }
+
+            if (accountSession.isSignedIn &&
+                accountSession.feedMode == HomeFeedSourceMode.HYBRID &&
+                session.accountHomeContinuation != null
+            ) {
+                appendAccountHomePage(isHybrid = true)
             }
 
             if (session.currentQueryIndex >= session.discoveryQueries.size) {
@@ -270,6 +343,7 @@ internal class HomeLoadMorePages(
         page: List<Video>,
         generation: Int,
         origins: Map<String, HomeCardOrigin>,
+        hasMorePages: Boolean = true,
     ): List<Video>? {
         if (page.isEmpty() || !homePrefetchQueue.isCurrent(generation)) return null
         val exclusions = session.feedExclusions()
@@ -297,7 +371,7 @@ internal class HomeLoadMorePages(
             val appendedIds = appendedPage.mapTo(HashSet()) { it.id }
             state.copy(
                 videos = updated,
-                hasMorePages = true,
+                hasMorePages = hasMorePages,
                 origins = state.origins + origins.filterKeys { it in appendedIds },
             )
         }

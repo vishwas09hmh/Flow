@@ -2,7 +2,7 @@ name: Android CI/CD
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, 'feat/*' ]
     tags:
       - 'v*'
   pull_request:
@@ -169,6 +169,8 @@ jobs:
     name: Build APK
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    outputs:
+      nightly_signed: ${{ steps.nightly_keystore.outputs.signed }}
 
     steps:
       - name: Checkout code
@@ -221,7 +223,7 @@ jobs:
           if [ -n "$NIGHTLY_KEYSTORE_BASE64" ]; then
             echo "$NIGHTLY_KEYSTORE_BASE64" | base64 --decode > nightly.keystore
             echo "signed=true" >> "$GITHUB_OUTPUT"
-          elif [ "${{ github.event_name }}" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
+          elif [ "${{ github.repository }}" = "Flow-Tube/Flow" ] && [ "${{ github.event_name }}" = "push" ] && [ "$GITHUB_REF" = "refs/heads/main" ]; then
             # Main publishes the nightly testers install; a debug-signed build
             # could not update the previous one.
             echo "::error::NIGHTLY_KEYSTORE_BASE64 is unavailable on a main push. Refusing to publish a debug-signed nightly."
@@ -237,6 +239,7 @@ jobs:
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         run: >
           ./gradlew :app:assembleGithubNightly :app:assembleFossRelease
+          ${{ github.repository != 'Flow-Tube/Flow' && ':app:assembleGithubDebug' || '' }}
           ${{ github.event_name == 'pull_request' && '-Pflow.prBuild=true' || '' }}
           --build-cache --stacktrace
         env:
@@ -298,8 +301,16 @@ jobs:
               status=1
               continue
             fi
-            actual=$("$apksigner" verify --print-certs "$apk" | grep -m1 'certificate SHA-256 digest' | awk '{print $NF}')
-            if [ "$actual" != "$EXPECTED_SIGNER_SHA256" ]; then
+            if ! certs=$("$apksigner" verify --print-certs "$apk"); then
+              echo "::error::$(basename "$apk") failed apksigner verification"
+              status=1
+              continue
+            fi
+            actual=$(printf '%s\n' "$certs" | grep -m1 'certificate SHA-256 digest' | awk '{print $NF}')
+            if [ -z "$actual" ]; then
+              echo "::error::$(basename "$apk") has no signing certificate"
+              status=1
+            elif [ "${{ github.repository }}" = "Flow-Tube/Flow" ] && [ "$actual" != "$EXPECTED_SIGNER_SHA256" ]; then
               echo "::error::$(basename "$apk") is signed with '$actual', expected '$EXPECTED_SIGNER_SHA256'"
               status=1
             else
@@ -321,7 +332,10 @@ jobs:
           if [ "$NIGHTLY_SIGNED" = "true" ]; then
             apksigner=$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner -type f | sort -V | tail -1)
             actual=$("$apksigner" verify --print-certs "$src" | grep -m1 'certificate SHA-256 digest' | awk '{print $NF}')
-            if [ "$actual" != "$EXPECTED_NIGHTLY_SIGNER_SHA256" ]; then
+            if [ -z "$actual" ]; then
+              echo "::error::The nightly APK has no signing certificate"
+              exit 1
+            elif [ "${{ github.repository }}" = "Flow-Tube/Flow" ] && [ "$actual" != "$EXPECTED_NIGHTLY_SIGNER_SHA256" ]; then
               echo "::error::The nightly is signed with '$actual', expected '$EXPECTED_NIGHTLY_SIGNER_SHA256'"
               exit 1
             fi
@@ -432,6 +446,17 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Upload GitHub Debug APK
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') && github.repository != 'Flow-Tube/Flow' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: flow-github-debug-apk
+          path: |
+            app/build/outputs/apk/github/debug/app-github-universal-debug*.apk
+            app/build/outputs/apk/github/debug/app-github-arm64-v8a-debug*.apk
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Upload FOSS universal APK
         uses: actions/upload-artifact@v7
         with:
@@ -477,7 +502,7 @@ jobs:
     needs: [checks, tests, lint, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.build.outputs.nightly_signed == 'true' }}
     permissions:
       contents: write
     concurrency:

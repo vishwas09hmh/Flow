@@ -144,6 +144,7 @@ import io.github.aedev.flow.utils.relativedate.RelativeUploadDateParser
 import io.ktor.client.call.body
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -221,6 +222,11 @@ object YouTube {
         get() = innerTube.useLoginForBrowse
         set(value) {
             innerTube.useLoginForBrowse = value
+        }
+    var oauthTokenProvider: (() -> String?)?
+        get() = innerTube.oauthTokenProvider
+        set(value) {
+            innerTube.oauthTokenProvider = value
         }
 
     /** How many page-sized bodies may be read and parsed at once; [InnerTubeBodyGate.PERMITS] until set. */
@@ -2099,11 +2105,13 @@ object YouTube {
     suspend fun likeVideo(
         videoId: String,
         like: Boolean,
-    ) = runCatching {
+    ) = runCancellableCatching {
+        val client = currentMainBrowseClient()
+        val apiUrl = YouTubeClient.API_URL_YOUTUBE
         if (like) {
-            innerTube.likeVideo(currentMusicClient(), videoId)
+            innerTube.likeVideo(client, videoId, apiUrl)
         } else {
-            innerTube.unlikeVideo(currentMusicClient(), videoId)
+            innerTube.unlikeVideo(client, videoId, apiUrl)
         }
     }
 
@@ -2121,11 +2129,13 @@ object YouTube {
     suspend fun subscribeChannel(
         channelId: String,
         subscribe: Boolean,
-    ) = runCatching {
+    ) = runCancellableCatching {
+        val client = currentMainBrowseClient()
+        val apiUrl = YouTubeClient.API_URL_YOUTUBE
         if (subscribe) {
-            innerTube.subscribeChannel(currentMusicClient(), channelId)
+            innerTube.subscribeChannel(client, channelId, apiUrl)
         } else {
-            innerTube.unsubscribeChannel(currentMusicClient(), channelId)
+            innerTube.unsubscribeChannel(client, channelId, apiUrl)
         }
     }
 
@@ -2623,16 +2633,71 @@ object YouTube {
     /** A fresh visitorData, unrelated to the one in use; see [VisitorDataMint] for where it comes from. */
     suspend fun visitorData(): Result<String> = runCatching { visitorDataMint.mint() }
 
-    suspend fun accountInfo(): Result<AccountInfo> =
-        runCatching {
+    private inline fun <T> runCancellableCatching(block: () -> T): Result<T> =
+        try {
+            Result.success(block())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
+
+    suspend fun browseMainJson(
+        browseId: String? = null,
+        params: String? = null,
+        continuation: String? = null,
+        setLogin: Boolean = true,
+        client: YouTubeClient? = null,
+    ): Result<JsonElement> =
+        runCancellableCatching {
+            val resolvedClient = client ?: currentMainBrowseClient()
             innerTube
-                .accountMenu(currentMusicClient())
+                .browse(
+                    client = resolvedClient,
+                    browseId = browseId,
+                    params = params,
+                    continuation = continuation,
+                    setLogin = setLogin,
+                    apiUrl = YouTubeClient.API_URL_YOUTUBE,
+                ).parsedJson()
+        }
+
+    private suspend fun currentMainBrowseClient(): YouTubeClient =
+        if (cookie.isNullOrBlank() && oauthTokenProvider?.invoke()?.isNotBlank() == true) {
+            YouTubeClient.ANDROID
+        } else {
+            webClients.live(YouTubeClient.WEB).copy(loginSupported = true)
+        }
+
+    suspend fun accountInfo(): Result<AccountInfo> =
+        runCancellableCatching {
+            val musicAttempt =
+                runCancellableCatching {
+                    innerTube
+                        .accountMenu(currentMusicClient())
+                        .body<AccountMenuResponse>()
+                        .actions
+                        .firstOrNull()
+                        ?.openPopupAction
+                        ?.popup
+                        ?.multiPageMenuRenderer
+                        ?.header
+                        ?.activeAccountHeaderRenderer
+                        ?.toAccountInfo()
+                }.getOrNull()
+            if (musicAttempt != null) return@runCancellableCatching musicAttempt
+
+            innerTube
+                .accountMenu(currentMainBrowseClient(), apiUrl = YouTubeClient.API_URL_YOUTUBE)
                 .body<AccountMenuResponse>()
-                .actions[0]
-                .openPopupAction.popup.multiPageMenuRenderer
-                .header
-                ?.activeAccountHeaderRenderer
-                ?.toAccountInfo()!!
+                .actions
+                .first()
+                .openPopupAction
+                .popup
+                .multiPageMenuRenderer
+                .header!!
+                .activeAccountHeaderRenderer
+                .toAccountInfo()
         }
 
     suspend fun getMediaInfo(videoId: String): Result<MediaInfo> =

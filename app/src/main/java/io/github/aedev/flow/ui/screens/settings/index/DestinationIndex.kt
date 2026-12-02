@@ -84,6 +84,7 @@ internal object DestinationIndex {
             SettingsDestination.LIBRARY -> R.string.settings_library_summary
             SettingsDestination.TOPICS -> R.string.settings_topics_summary
             SettingsDestination.INTEGRATIONS -> R.string.settings_integrations_summary
+            SettingsDestination.YOUTUBE_ACCOUNT -> R.string.yt_account_summary
             SettingsDestination.SCROBBLING -> R.string.scrobbling_summary
             SettingsDestination.BACKUP -> R.string.settings_backup_summary
             SettingsDestination.SYNC -> R.string.sync_devices_summary

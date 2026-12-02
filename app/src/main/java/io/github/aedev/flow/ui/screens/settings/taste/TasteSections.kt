@@ -3,6 +3,7 @@ package io.github.aedev.flow.ui.screens.settings.taste
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.ClearAll
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Insights
@@ -49,6 +50,7 @@ internal class TasteActions(
     val onOpenHidden: () -> Unit,
     val onOpenFavouriteArtists: () -> Unit,
     val onOpenDiscoverChannels: () -> Unit,
+    val onOpenYouTubeAccount: () -> Unit = {},
     val onOpenRecap: () -> Unit,
     val onExportVideo: (() -> Unit)?,
     val onImportVideo: (() -> Unit)?,
@@ -84,6 +86,11 @@ internal fun SettingsListScope.tasteContent(
             DestinationIndex.entry(SettingsDestination.DISCOVER_CHANNELS),
             onClick = actions.onOpenDiscoverChannels,
             icon = Icons.Outlined.PersonSearch,
+        )
+        nav(
+            DestinationIndex.entry(SettingsDestination.YOUTUBE_ACCOUNT),
+            onClick = actions.onOpenYouTubeAccount,
+            icon = Icons.Outlined.AccountCircle,
         )
     }
     state.engine?.let { engineDetails(it, noQueriesLabel, startersLabel) }

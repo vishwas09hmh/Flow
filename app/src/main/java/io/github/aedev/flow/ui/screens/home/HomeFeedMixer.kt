@@ -13,6 +13,9 @@ internal enum class FeedSource {
 
     /** Uploads of channels several of the viewer's channels sit next to; see NeighbourChannels (#907). */
     NEIGHBOURS,
+
+    /** Candidates fetched from the signed-in YouTube account home feed (`FEwhat_to_watch`). */
+    ACCOUNT_HOME,
 }
 
 internal data class FeedCandidate(
@@ -32,10 +35,41 @@ internal fun homeFeedQuotas(
     subCount: Int,
     totalInteractions: Int,
     hasNeighbours: Boolean = false,
+    hasAccountHome: Boolean = false,
 ): Map<FeedSource, Int> {
     val slots = remaining.coerceAtLeast(0)
     if (slots == 0) {
         return FeedSource.entries.associateWith { 0 }
+    }
+
+    if (hasAccountHome) {
+        val accountHome = (slots * 0.25).toInt().coerceAtLeast(0)
+        val subs =
+            when {
+                subCount <= 0 -> 0
+                totalInteractions > 50 -> (slots * 0.30).toInt()
+                else -> (slots * 0.25).toInt()
+            }.coerceAtLeast(0)
+        val related =
+            when {
+                subCount <= 0 -> (slots * 0.25).toInt()
+                else -> (slots * 0.20).toInt()
+            }.coerceAtLeast(0)
+        val discovery =
+            when {
+                subCount <= 0 -> (slots * 0.30).toInt()
+                else -> (slots * 0.15).toInt()
+            }.coerceAtLeast(0)
+        val remainder = (slots - accountHome - subs - related - discovery).coerceAtLeast(0)
+        val neighbours = if (hasNeighbours && totalInteractions > 50) minOf(remainder / 2, (slots * 0.10).toInt()) else 0
+        return mapOf(
+            FeedSource.SUBS to subs,
+            FeedSource.ACCOUNT_HOME to accountHome,
+            FeedSource.RELATED to related,
+            FeedSource.DISCOVERY to discovery,
+            FeedSource.CHANNEL_MEMORY to remainder - neighbours,
+            FeedSource.NEIGHBOURS to neighbours,
+        )
     }
 
     val subs =
@@ -62,6 +96,7 @@ internal fun homeFeedQuotas(
 
     return mapOf(
         FeedSource.SUBS to subs,
+        FeedSource.ACCOUNT_HOME to 0,
         FeedSource.RELATED to related,
         FeedSource.DISCOVERY to discovery,
         FeedSource.CHANNEL_MEMORY to remainder - neighbours,
@@ -139,8 +174,16 @@ internal fun blendFeedSources(
         FeedSource.entries.associateWith { source ->
             java.util.ArrayDeque(lanes[source].orEmpty().map { FeedCandidate(it, source) })
         }
-    val quotaOrder = listOf(FeedSource.SUBS, FeedSource.RELATED, FeedSource.DISCOVERY, FeedSource.CHANNEL_MEMORY, FeedSource.NEIGHBOURS)
-    val scarcityOrder = listOf(FeedSource.RELATED, FeedSource.DISCOVERY, FeedSource.SUBS)
+    val quotaOrder =
+        listOf(
+            FeedSource.SUBS,
+            FeedSource.ACCOUNT_HOME,
+            FeedSource.RELATED,
+            FeedSource.DISCOVERY,
+            FeedSource.CHANNEL_MEMORY,
+            FeedSource.NEIGHBOURS,
+        )
+    val scarcityOrder = listOf(FeedSource.ACCOUNT_HOME, FeedSource.RELATED, FeedSource.DISCOVERY, FeedSource.SUBS)
     val addedBySource = mutableMapOf<FeedSource, Int>()
     val out = mutableListOf<FeedCandidate>()
 

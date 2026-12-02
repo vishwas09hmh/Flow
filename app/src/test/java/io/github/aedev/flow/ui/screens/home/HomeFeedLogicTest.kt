@@ -260,6 +260,8 @@ class HomeFeedLogicTest {
             .containsExactly(
                 FeedSource.SUBS,
                 0,
+                FeedSource.ACCOUNT_HOME,
+                0,
                 FeedSource.RELATED,
                 14,
                 FeedSource.DISCOVERY,
@@ -274,6 +276,8 @@ class HomeFeedLogicTest {
             .containsExactly(
                 FeedSource.SUBS,
                 14,
+                FeedSource.ACCOUNT_HOME,
+                0,
                 FeedSource.RELATED,
                 12,
                 FeedSource.DISCOVERY,
@@ -288,6 +292,8 @@ class HomeFeedLogicTest {
             .containsExactly(
                 FeedSource.SUBS,
                 16,
+                FeedSource.ACCOUNT_HOME,
+                0,
                 FeedSource.RELATED,
                 10,
                 FeedSource.DISCOVERY,
@@ -297,6 +303,15 @@ class HomeFeedLogicTest {
                 FeedSource.NEIGHBOURS,
                 0,
             )
+    }
+
+    @Test
+    fun `home feed quotas allocate hybrid account home share when enabled`() {
+        val quotas = homeFeedQuotas(40, subCount = 12, totalInteractions = 200, hasNeighbours = true, hasAccountHome = true)
+
+        assertThat(quotas[FeedSource.ACCOUNT_HOME]).isEqualTo(10)
+        assertThat(quotas[FeedSource.SUBS]).isEqualTo(12)
+        assertThat(quotas.values.sum()).isEqualTo(40)
     }
 
     @Test
@@ -325,6 +340,8 @@ class HomeFeedLogicTest {
             .containsExactly(
                 FeedSource.SUBS,
                 1,
+                FeedSource.ACCOUNT_HOME,
+                0,
                 FeedSource.RELATED,
                 1,
                 FeedSource.DISCOVERY,

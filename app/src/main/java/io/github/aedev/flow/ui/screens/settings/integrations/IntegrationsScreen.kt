@@ -1,6 +1,7 @@
 package io.github.aedev.flow.ui.screens.settings.integrations
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.ThumbDownOffAlt
@@ -76,6 +77,13 @@ internal fun IntegrationsScreen(
         highlight = highlight,
         snackbarHostState = snackbarHostState,
     ) {
+        group(key = "integrations.youtube_account.group", header = R.string.yt_account_title) {
+            nav(
+                DestinationIndex.entry(SettingsDestination.YOUTUBE_ACCOUNT),
+                icon = Icons.Outlined.AccountCircle,
+                onClick = { onNavigate(SettingsTarget(SettingsDestination.YOUTUBE_ACCOUNT)) },
+            )
+        }
         sponsorBlockSection(
             viewModel = viewModel,
             enabled = sponsorBlock,

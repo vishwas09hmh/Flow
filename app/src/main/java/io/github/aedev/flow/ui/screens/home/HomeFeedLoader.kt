@@ -3,6 +3,9 @@ package io.github.aedev.flow.ui.screens.home
 import android.content.Context
 import android.util.Log
 import io.github.aedev.flow.R
+import io.github.aedev.flow.data.account.HomeFeedSourceMode
+import io.github.aedev.flow.data.account.YouTubeAccountStore
+import io.github.aedev.flow.data.account.YouTubeAccountSyncManager
 import io.github.aedev.flow.data.local.HomeFeedCacheRepository
 import io.github.aedev.flow.data.local.PlayerPreferences
 import io.github.aedev.flow.data.local.SubscriptionRepository
@@ -37,6 +40,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 private data class Wave1FeedResults(
     val discovery: List<Pair<String, List<Video>>>,
     val related: RelatedGraphFetchResult,
+    val accountHome: List<Video> = emptyList(),
+    val accountHomeContinuation: String? = null,
 )
 
 internal class HomeFeedLoader(
@@ -57,6 +62,8 @@ internal class HomeFeedLoader(
     private val wave2: HomeWave2Discovery,
     private val lateMerges: HomeLateMerges,
     private val firstRound: HomeFirstRound,
+    private val accountStore: YouTubeAccountStore,
+    private val accountSyncManager: YouTubeAccountSyncManager,
     private val onRefreshFailed: () -> Unit,
 ) {
     private companion object {
@@ -134,16 +141,21 @@ internal class HomeFeedLoader(
                 try {
                     session.discoveryQueries.clear()
                     session.searchPages.reset()
+                    session.accountHomeContinuation = null
+                    session.accountHomePickIds.clear()
                     // A refresh restarts the discovery tree at its roots (broad pass);
                     // load-more regenerations then dig deeper per cluster.
                     session.discoveryQueries.addAll(FlowNeuroEngine.generateDiscoveryQueries(resetDepth = true))
                     session.currentQueryIndex = 0
 
+                    val accountSession = accountSyncManager.ensureSessionInitialized()
+                    val shouldFetchAccountHome =
+                        accountSession.isSignedIn && accountSession.feedMode != HomeFeedSourceMode.FLOW_NEURO
                     val userSubs = session.subscriptionScope().boosted
                     val region = playerPreferences.trendingRegion.first()
                     val fetchStart = System.currentTimeMillis()
 
-                    // ── Wave 1: first queries + related lanes (see HomeFirstRound); subscriptions come from the store ──
+                    // ── Wave 1: first queries + related lanes + optional YouTube account home ──
                     val wave1QueryCount = session.discoveryQueries.size.coerceAtMost(firstRound.queryCount)
                     val wave1Queries = session.discoveryQueries.take(wave1QueryCount)
                     session.currentQueryIndex = wave1QueryCount
@@ -151,39 +163,61 @@ internal class HomeFeedLoader(
                     val results =
                         traced(TRACE_WAVE1) {
                             supervisorScope {
+                                val deferredAccountHome =
+                                    async {
+                                        if (!shouldFetchAccountHome) {
+                                            null
+                                        } else {
+                                            withTimeoutOrNull(HOME_SEARCH_TIMEOUT_MS) {
+                                                accountSyncManager.fetchAccountHomePage().getOrNull()
+                                            }
+                                        }
+                                    }
+
                                 val deferredDiscovery =
                                     async {
-                                        wave1Queries
-                                            .map { query ->
-                                                async {
-                                                    query to
-                                                        runCatching {
-                                                            withTimeoutOrNull(
-                                                                HOME_SEARCH_TIMEOUT_MS,
-                                                            ) { session.searchPages.firstPage(query) }
-                                                        }.getOrNull().orEmpty()
-                                                }
-                                            }.awaitAll()
+                                        if (accountSession.isSignedIn && accountSession.feedMode == HomeFeedSourceMode.YOUTUBE_FEED) {
+                                            emptyList()
+                                        } else {
+                                            wave1Queries
+                                                .map { query ->
+                                                    async {
+                                                        query to
+                                                            runCatching {
+                                                                withTimeoutOrNull(
+                                                                    HOME_SEARCH_TIMEOUT_MS,
+                                                                ) { session.searchPages.firstPage(query) }
+                                                            }.getOrNull().orEmpty()
+                                                    }
+                                                }.awaitAll()
+                                        }
                                     }
 
                                 // ── Related-graph lane: harvest /next neighbours of recent positives ──
                                 if (!firstRound.lanesTogether) deferredDiscovery.join()
                                 val deferredRelated =
                                     async {
-                                        val seedInputs = feedSources.historySeedInputs()
-                                        val longTermInputs = feedSources.longTermSeedInputs()
-                                        val seedIds =
-                                            FlowNeuroEngine.selectRelatedSeeds(
-                                                seedInputs,
-                                                firstRound.relatedSeeds,
-                                                longTermInputs,
-                                            )
-                                        feedSources.fetchRelatedGraph(seedInputs + longTermInputs, seedIds, session::cacheFilters)
+                                        if (accountSession.isSignedIn && accountSession.feedMode == HomeFeedSourceMode.YOUTUBE_FEED) {
+                                            RelatedGraphFetchResult(emptyList(), emptyList(), emptyList(), emptyMap())
+                                        } else {
+                                            val seedInputs = feedSources.historySeedInputs()
+                                            val longTermInputs = feedSources.longTermSeedInputs()
+                                            val seedIds =
+                                                FlowNeuroEngine.selectRelatedSeeds(
+                                                    seedInputs,
+                                                    firstRound.relatedSeeds,
+                                                    longTermInputs,
+                                                )
+                                            feedSources.fetchRelatedGraph(seedInputs + longTermInputs, seedIds, session::cacheFilters)
+                                        }
                                     }
 
+                                val accountPage = deferredAccountHome.await()
                                 Wave1FeedResults(
                                     discovery = deferredDiscovery.await(),
                                     related = deferredRelated.await(),
+                                    accountHome = accountPage?.videos.orEmpty(),
+                                    accountHomeContinuation = accountPage?.continuation,
                                 )
                             }
                         }
@@ -192,6 +226,8 @@ internal class HomeFeedLoader(
                     val rawDiscovery = discoveryPairs.flatMap { it.second }
                     val relatedFetch = results.related
                     val rawRelated = relatedFetch.candidates
+                    val rawAccountHome = results.accountHome
+                    session.accountHomeContinuation = results.accountHomeContinuation
 
                     // Stale-query feedback: queries whose results are mostly
                     // already-shown get skipped by the next generation cycle.
@@ -243,6 +279,59 @@ internal class HomeFeedLoader(
                     }
 
                     val watched = session.watchedVideoIds.value
+                    if (accountSession.isSignedIn &&
+                        accountSession.feedMode == HomeFeedSourceMode.YOUTUBE_FEED &&
+                        rawAccountHome.isNotEmpty()
+                    ) {
+                        val ytFeed =
+                            repository.enrichLikelyCollabAvatarStacks(
+                                spaceByChannel(
+                                    rawAccountHome
+                                        .distinctBy { it.id }
+                                        .filterValid()
+                                        .filterWatched(watched)
+                                        .filterNot(exclusions::hidesFromRecommendations)
+                                        .enrichAvatars(subAvatarMap),
+                                    gap = CHANNEL_GAP,
+                                ),
+                                limit = 8,
+                            )
+                        if (ytFeed.isNotEmpty()) {
+                            ytFeed.mapTo(session.accountHomePickIds) { it.id }
+                            val origins = ytFeed.associate { it.id to HomeCardOrigin.accountHome }
+                            var visibleFeed = emptyList<Video>()
+                            val holdBack = session.cachedOnScreenIds != null
+                            uiState.update { state ->
+                                visibleFeed = ytFeed.filterWatched(session.watchedVideoIds.value)
+                                val settled =
+                                    state.copy(
+                                        isLoading = false,
+                                        isRefreshing = false,
+                                        hasMorePages = session.accountHomeContinuation != null,
+                                        loadMoreFailed = false,
+                                        isFlowFeed = true,
+                                        lastRefreshTime = now,
+                                    )
+                                if (holdBack) {
+                                    settled.copy(pendingFeed = HomePendingFeed(visibleFeed, rankedShorts ?: state.shorts, origins))
+                                } else {
+                                    settled.copy(videos = visibleFeed, origins = origins)
+                                }
+                            }
+                            HomeFeedCache.update(visibleFeed, rankedShorts ?: uiState.value.shorts)
+                            persistentHomeFeedCache.saveLastFeed(ytFeed)
+                            visibleMetadataJob =
+                                scope.launch(PerformanceDispatcher.networkIO) {
+                                    enricher.enrichVisibleChannelMetadata(ytFeed)?.let {
+                                        persistentHomeFeedCache.saveLastFeed(it)
+                                    }
+                                }
+                            lateMerges.startSubscriptionTopUp(userSubs, storedFeed)
+                            chipFeeds.refreshChips()
+                            return@launch
+                        }
+                    }
+
                     // Cached uploads only: the network refresh runs after first paint.
                     val rawMemory = runCatching { channelMemory.storedUploads(now) }.getOrDefault(emptyList())
                     val neighbours =
@@ -280,6 +369,7 @@ internal class HomeFeedLoader(
                             share = FlowNeuroEngine::shareByInterest,
                             rawNeighbours = rawNeighbours,
                             searchOf = queriesById(discoveryPairs)::get,
+                            rawAccountHome = rawAccountHome,
                         )
 
                     Log.d(
@@ -302,6 +392,9 @@ internal class HomeFeedLoader(
                     mix.sourceMix.items
                         .filter { it.source == FeedSource.RELATED }
                         .mapTo(session.relatedPickIds) { it.video.id }
+                    mix.sourceMix.items
+                        .filter { it.source == FeedSource.ACCOUNT_HOME }
+                        .mapTo(session.accountHomePickIds) { it.video.id }
 
                     if (finalMix.isEmpty()) {
                         settleWithoutFeed(error = null)

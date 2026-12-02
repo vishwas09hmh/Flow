@@ -14,11 +14,12 @@ data class HomeCardOrigin(
     val kind: Kind,
     val detail: String? = null,
 ) {
-    enum class Kind { SUBSCRIPTION, RELATED, SEARCH, CHANNEL_MEMORY, NEIGHBOUR }
+    enum class Kind { SUBSCRIPTION, RELATED, SEARCH, CHANNEL_MEMORY, NEIGHBOUR, ACCOUNT_HOME }
 
     companion object {
         val subscription = HomeCardOrigin(Kind.SUBSCRIPTION)
         val channelMemory = HomeCardOrigin(Kind.CHANNEL_MEMORY)
+        val accountHome = HomeCardOrigin(Kind.ACCOUNT_HOME)
 
         fun related(seedTitle: String?) = HomeCardOrigin(Kind.RELATED, seedTitle)
 
@@ -52,6 +53,10 @@ internal fun HomeCardOrigin.label(): String =
         HomeCardOrigin.Kind.NEIGHBOUR -> {
             detail?.let { stringResource(R.string.home_origin_neighbour, it) }
                 ?: stringResource(R.string.home_origin_neighbour_unnamed)
+        }
+
+        HomeCardOrigin.Kind.ACCOUNT_HOME -> {
+            stringResource(R.string.home_origin_youtube_account)
         }
     }
 
@@ -93,6 +98,10 @@ internal fun pageOrigins(
 
                     FeedSource.NEIGHBOURS -> {
                         HomeCardOrigin.neighbour(neighbourPointers[video.channelId])
+                    }
+
+                    FeedSource.ACCOUNT_HOME -> {
+                        HomeCardOrigin.accountHome
                     }
 
                     null -> {
